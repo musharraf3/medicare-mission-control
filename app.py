@@ -6,6 +6,8 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import os
 import json
+import logging
+from html import escape
 
 # =============================================================================
 # APP CONFIGURATION
@@ -353,7 +355,7 @@ def render_mission_control(df):
         st.markdown(f"""
         <div class="mission-card">
             <h4>Highest Outreach Priority</h4>
-            <div class="county-name">{top_outreach['COUNTY']}, {top_outreach['STATE']}</div>
+            <div class="county-name">{escape(str(top_outreach['COUNTY']))}, {escape(str(top_outreach['STATE']))}</div>
             <span class="score-badge">Score: {top_outreach['OUTREACH_PRIORITY_SCORE']:.1f}/100</span>
             <p class="detail">Key driver: {driver_text_1}</p>
             <p class="action">Action: Deploy field marketing and broker activation immediately.</p>
@@ -366,7 +368,7 @@ def render_mission_control(df):
         st.markdown(f"""
         <div class="mission-card">
             <h4>Highest Dual-Eligible Opportunity</h4>
-            <div class="county-name">{top_dual['COUNTY']}, {top_dual['STATE']}</div>
+            <div class="county-name">{escape(str(top_dual['COUNTY']))}, {escape(str(top_dual['STATE']))}</div>
             <span class="score-badge">Dual Rate: {top_dual['DUAL_ELIGIBLE_RATE']:.0%}</span>
             <p class="detail">Key driver: {top_dual['TOT_BENES']:,.0f} beneficiaries with D-SNP potential</p>
             <p class="action">Action: Launch D-SNP enrollment campaign and Medicaid MCO coordination.</p>
@@ -387,7 +389,7 @@ def render_mission_control(df):
         st.markdown(f"""
         <div class="mission-card">
             <h4>Highest Chronic Burden Hotspot</h4>
-            <div class="county-name">{top_chronic['COUNTY']}, {top_chronic['STATE']}</div>
+            <div class="county-name">{escape(str(top_chronic['COUNTY']))}, {escape(str(top_chronic['STATE']))}</div>
             <span class="score-badge">Burden Index: {top_chronic['CHRONIC_BURDEN_INDEX']:.2f}</span>
             <p class="detail">Key driver: {chronic_driver_text}</p>
             <p class="action">Action: Deploy value-based care models and remote monitoring programs.</p>
@@ -1076,24 +1078,24 @@ def call_cortex_llm(messages, conn):
         prompt_parts.append("[ASSISTANT]:")
         full_prompt = "\n\n".join(prompt_parts)
 
-        # Escape single quotes for SQL
-        escaped_prompt = full_prompt.replace("'", "''")
-
-        # Truncate if too long (Cortex has token limits)
-        if len(escaped_prompt) > 12000:
-            escaped_prompt = escaped_prompt[:12000]
-
+        # Pass user-controlled text as a bound parameter, never as SQL syntax.
+        prompt = full_prompt[:12000]
         cursor = conn.cursor()
-        sql = f"SELECT SNOWFLAKE.CORTEX.COMPLETE('llama3.1-70b', '{escaped_prompt}')"
-        cursor.execute(sql)
-        result = cursor.fetchone()
-        cursor.close()
+        try:
+            cursor.execute(
+                "SELECT SNOWFLAKE.CORTEX.COMPLETE('llama3.1-70b', %s)",
+                (prompt,),
+            )
+            result = cursor.fetchone()
+        finally:
+            cursor.close()
 
         if result and result[0]:
             return result[0]
         return None
     except Exception as e:
-        return f"LLM Error: {str(e)}"
+        logging.getLogger(__name__).warning("Cortex request failed: %s", type(e).__name__)
+        return None
 
 
 def render_chatbot(df):
